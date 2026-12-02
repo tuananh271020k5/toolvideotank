@@ -1284,6 +1284,10 @@ class VoiceGenderMixin:
         frame_border_settings = None
         watermark_settings = None
         video_scale_percent = None
+        delogo_settings = None
+        enable_blur_mask = True
+        burn_subtitles = True
+        dialog_blur_rect = None
         if target_dataset is None:
             init_orig = int(self.audio_a1_volume_slider.value()) if hasattr(self, "audio_a1_volume_slider") else 50
             init_tts = int(self.audio_a2_volume_slider.value()) if hasattr(self, "audio_a2_volume_slider") else 100
@@ -1305,6 +1309,10 @@ class VoiceGenderMixin:
             frame_border_settings = dialog.get_frame_border_settings()
             watermark_settings = dialog.get_watermark_settings()
             video_scale_percent = dialog.get_video_scale_percent()
+            delogo_settings = dialog.get_delogo_settings()
+            enable_blur_mask = dialog.is_blur_mask_enabled()
+            burn_subtitles = dialog.is_burn_subtitles_enabled()
+            dialog_blur_rect = dialog.get_blur_rect()
 
         if not target_dataset:
             QMessageBox.warning(self, "Pipeline B", "Chưa chọn bản Master Data nào.")
@@ -1326,12 +1334,14 @@ class VoiceGenderMixin:
 
         from app.services.video_creator_service import VideoCreatorConfig
         creator_config = VideoCreatorConfig()
-        creator_config.enable_blur_mask = True
+        creator_config.enable_blur_mask = enable_blur_mask
+        creator_config.dynamic_mask = True
+        creator_config.burn_subtitles = burn_subtitles
         if subtitle_config:
             creator_config.subtitle_config = subtitle_config
             creator_config.mask_mode = getattr(subtitle_config, "mask_mode", "blur")
-            creator_config.blur_rect = getattr(subtitle_config, "blur_rect", None)
-            creator_config.enable_blur_mask = getattr(subtitle_config, "enable_blur_mask", True)
+            creator_config.blur_rect = dialog_blur_rect or getattr(subtitle_config, "blur_rect", None)
+            creator_config.enable_blur_mask = enable_blur_mask and getattr(subtitle_config, "enable_blur_mask", True)
         if voice_config:
             creator_config.voice_config = voice_config
 
@@ -1393,6 +1403,7 @@ class VoiceGenderMixin:
             creator_config.brand_logo_position = str(brand_logo_settings.get("position", "top_left"))
             creator_config.brand_logo_size_percent = int(brand_logo_settings.get("size_percent", 15))
             creator_config.brand_logo_opacity = float(brand_logo_settings.get("opacity", 1.0))
+            creator_config.brand_logo_custom_rect = brand_logo_settings.get("custom_rect")
 
         if watermark_settings:
             creator_config.enable_watermark = bool(watermark_settings.get("enable", False))
@@ -1401,38 +1412,49 @@ class VoiceGenderMixin:
             creator_config.watermark_font_size = int(watermark_settings.get("font_size", 36))
             creator_config.watermark_opacity = float(watermark_settings.get("opacity", 0.35))
             creator_config.watermark_color = str(watermark_settings.get("color", "#FFFFFF"))
+            creator_config.watermark_custom_rect = watermark_settings.get("custom_rect")
 
-        # Nạp cấu hình Xóa Logo & Watermark video gốc (Delogo AI) từ QSettings (mặc định False)
-        delogo_st = QSettings("TankVideo", "TankVideoStudio")
-        creator_config.delogo_bilibili = delogo_st.value("delogo/enable_bilibili", False, type=bool)
-        creator_config.delogo_watermark = delogo_st.value("delogo/enable_watermark", False, type=bool)
-        creator_config.delogo_watermark_mode = delogo_st.value("delogo/watermark_mode", "delogo", type=str)
-        if creator_config.delogo_watermark:
-            wm_str = delogo_st.value("delogo/watermark_rect", "", type=str)
-            if wm_str:
-                try:
-                    parts = [float(p) for p in wm_str.split(",")]
-                    if len(parts) == 4:
-                        creator_config.delogo_watermark_rect = (parts[0], parts[1], parts[2], parts[3])
-                except Exception:
-                    pass
-        if delogo_st.value("delogo/enable_custom", False, type=bool):
-            cr_str = delogo_st.value("delogo/custom_rect", "", type=str)
-            if cr_str:
-                try:
-                    parts = [float(p) for p in cr_str.split(",")]
-                    if len(parts) == 4:
-                        creator_config.delogo_custom_rect = (parts[0], parts[1], parts[2], parts[3])
-                except Exception:
-                    pass
-            creator_config.delogo_custom_mode = delogo_st.value("delogo/custom_mode", "delogo", type=str)
-            # Nếu người dùng đang bật Logo thương hiệu ở Top-Left mà vùng delogo custom cũng ở Top-Left,
-            # hủy bỏ delogo custom này để tránh tạo vệt mờ nhòe đè lên Logo thương hiệu
-            if creator_config.enable_brand_logo and "left" in str(creator_config.brand_logo_position).lower() and "top" in str(creator_config.brand_logo_position).lower():
-                if creator_config.delogo_custom_rect:
-                    cx, cy, cw, ch = creator_config.delogo_custom_rect
-                    if cx < 0.35 and cy < 0.25:
-                        creator_config.delogo_custom_rect = None
+        # Áp dụng cấu hình Xóa Logo & Watermark video gốc (Delogo AI) trực tiếp từ Dialog (hoặc fallback QSettings)
+        if delogo_settings and isinstance(delogo_settings, dict):
+            creator_config.delogo_bilibili = bool(delogo_settings.get("delogo_bilibili", False))
+            creator_config.delogo_watermark = bool(delogo_settings.get("delogo_watermark", False))
+            creator_config.delogo_watermark_rect = delogo_settings.get("delogo_watermark_rect")
+            creator_config.delogo_watermark_mode = str(delogo_settings.get("delogo_watermark_mode", "delogo"))
+            if delogo_settings.get("delogo_custom"):
+                creator_config.delogo_custom_rect = delogo_settings.get("delogo_custom_rect")
+                creator_config.delogo_custom_mode = str(delogo_settings.get("delogo_custom_mode", "boxblur"))
+        else:
+            delogo_st = QSettings("TankVideo", "TankVideoStudio")
+            creator_config.delogo_bilibili = delogo_st.value("delogo/enable_bilibili", False, type=bool)
+            creator_config.delogo_watermark = delogo_st.value("delogo/enable_watermark", False, type=bool)
+            creator_config.delogo_watermark_mode = delogo_st.value("delogo/watermark_mode", "delogo", type=str)
+            if creator_config.delogo_watermark:
+                wm_str = delogo_st.value("delogo/watermark_rect", "", type=str)
+                if wm_str:
+                    try:
+                        parts = [float(p) for p in wm_str.split(",")]
+                        if len(parts) == 4:
+                            creator_config.delogo_watermark_rect = (parts[0], parts[1], parts[2], parts[3])
+                    except Exception:
+                        pass
+            if delogo_st.value("delogo/enable_custom", False, type=bool):
+                cr_str = delogo_st.value("delogo/custom_rect", "", type=str)
+                if cr_str:
+                    try:
+                        parts = [float(p) for p in cr_str.split(",")]
+                        if len(parts) == 4:
+                            creator_config.delogo_custom_rect = (parts[0], parts[1], parts[2], parts[3])
+                    except Exception:
+                        pass
+                creator_config.delogo_custom_mode = delogo_st.value("delogo/custom_mode", "delogo", type=str)
+
+        # Nếu người dùng đang bật Logo thương hiệu ở Top-Left mà vùng delogo custom cũng ở Top-Left,
+        # hủy bỏ delogo custom này để tránh tạo vệt mờ nhòe đè lên Logo thương hiệu
+        if creator_config.enable_brand_logo and "left" in str(creator_config.brand_logo_position).lower() and "top" in str(creator_config.brand_logo_position).lower():
+            if creator_config.delogo_custom_rect:
+                cx, cy, cw, ch = creator_config.delogo_custom_rect
+                if cx < 0.35 and cy < 0.25:
+                    creator_config.delogo_custom_rect = None
 
         # Áp dụng cấu hình Hòa trộn âm thanh (Audio Mix) từ dialog
         if audio_mix_settings:
