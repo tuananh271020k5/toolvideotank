@@ -1276,16 +1276,19 @@ class VideoExportService:
                         except Exception:
                             pass
 
-                # Chiều cao bám sát thực tế của chữ Trung
-                if bot_text_hs:
+                # Chiều cao bám sát thực tế của chữ Trung (chỉ thu gọn khi có bbox đo thật từ OCR)
+                has_real_bot_h = bool(bot_text_hs)
+                if has_real_bot_h:
                     bot_text_hs.sort()
                     med_chinese_h = bot_text_hs[len(bot_text_hs) // 2]
                     tight_strip_h = max(int(round(med_chinese_h * 1.25)), int(round(vid_h * 0.038)))
                 else:
-                    tight_strip_h = int(round(vid_h * (0.045 if is_vertical else 0.038)))
+                    # Không có bbox (vd Master Data 2 giọng cũ): dùng độ dày đủ che kín chữ Trung to
+                    tight_strip_h = int(round(vid_h * (0.068 if is_vertical else 0.075)))
 
-                # Chiều rộng bám sát câu thoại dài nhất (tránh dải mờ kéo dài 1600px chiếm trọn video)
-                if bot_text_xs:
+                # Chiều rộng bám sát câu thoại dài nhất (chỉ thu gọn khi có bbox đo thật từ OCR)
+                has_real_bot_x = bool(bot_text_xs)
+                if has_real_bot_x:
                     all_x1 = [x[0] for x in bot_text_xs]
                     all_x2 = [x[1] for x in bot_text_xs]
                     min_bx = min(all_x1)
@@ -1296,7 +1299,7 @@ class VideoExportService:
                     tight_strip_w = int(round(span_w)) + pad_edge * 2
                     tight_strip_x = int(round(mid_bx - tight_strip_w / 2.0))
                 else:
-                    tight_strip_w = int(round(vid_w * (0.65 if is_vertical else 0.55)))
+                    tight_strip_w = int(round(vid_w * (0.82 if is_vertical else 0.80)))
                     tight_strip_x = (vid_w - tight_strip_w) // 2
 
                 if user_rect and len(user_rect) == 4 and user_rect[2] > 0 and user_rect[3] > 0:
@@ -1305,14 +1308,25 @@ class VideoExportService:
                     ocr_x = int(round(user_rect[0] * vid_w))
                     ocr_w = int(round(user_rect[2] * vid_w))
 
-                    # 1. Chiều cao: Ưu tiên bám sát chữ Trung thực tế tight_strip_h thay vì lấy cả khung quét OCR to
-                    strip_h = min(ocr_h, tight_strip_h) if ocr_h < tight_strip_h else tight_strip_h
+                    if has_real_bot_h:
+                        # 1. Có bbox thật từ OCR: bám sát chiều cao chữ Trung thực tế
+                        strip_h = min(ocr_h, tight_strip_h) if ocr_h < tight_strip_h else tight_strip_h
+                    else:
+                        # Không có bbox (2 giọng / Master Data): tôn trọng trực tiếp chiều cao khung OCR người dùng vẽ
+                        min_safe_h = int(round(vid_h * 0.055))
+                        max_safe_h = int(round(vid_h * 0.22))
+                        strip_h = max(min_safe_h, min(max_safe_h, ocr_h))
                     strip_y = max(0, target_cy - strip_h // 2)
 
-                    # 2. Chiều rộng: Bám sát câu thoại dài nhất tight_strip_w (không kéo dài 1644px khắp màn hình)
-                    strip_w = min(ocr_w, tight_strip_w)
-                    target_cx = tight_strip_x + tight_strip_w // 2 if bot_text_xs else (ocr_x + ocr_w // 2)
-                    strip_x = max(0, min(vid_w - strip_w, target_cx - strip_w // 2))
+                    if has_real_bot_x:
+                        # 2. Có bbox thật từ OCR: bám sát câu thoại dài nhất
+                        strip_w = min(ocr_w, tight_strip_w)
+                        target_cx = tight_strip_x + tight_strip_w // 2
+                        strip_x = max(0, min(vid_w - strip_w, target_cx - strip_w // 2))
+                    else:
+                        # Không có bbox: tôn trọng trực tiếp chiều rộng và vị trí X của khung OCR người dùng vẽ
+                        strip_w = ocr_w
+                        strip_x = max(0, min(vid_w - strip_w, ocr_x))
                 else:
                     strip_h = tight_strip_h
                     strip_y = max(0, target_cy - strip_h // 2)
@@ -1408,14 +1422,16 @@ class VideoExportService:
                                 except Exception:
                                     pass
 
-                        if top_text_hs:
+                        has_real_top_h = bool(top_text_hs)
+                        if has_real_top_h:
                             top_text_hs.sort()
                             top_med_h = top_text_hs[len(top_text_hs) // 2]
                             top_tight_h = max(int(round(top_med_h * 1.25)), int(round(vid_h * 0.038)))
                         else:
-                            top_tight_h = int(round(vid_h * (0.045 if is_vertical else 0.038)))
+                            top_tight_h = int(round(vid_h * (0.068 if is_vertical else 0.075)))
 
-                        if top_text_xs:
+                        has_real_top_x = bool(top_text_xs)
+                        if has_real_top_x:
                             all_tx1 = [x[0] for x in top_text_xs]
                             all_tx2 = [x[1] for x in top_text_xs]
                             min_tx = min(all_tx1)
@@ -1436,11 +1452,18 @@ class VideoExportService:
                             top_ocr_h = int(round(user_rect_2[3] * vid_h))
                             top_target_cy = int(round((user_rect_2[1] + user_rect_2[3] / 2.0) * vid_h))
 
-                            top_strip_h = min(top_ocr_h, top_tight_h) if top_ocr_h < top_tight_h else top_tight_h
+                            if has_real_top_h:
+                                top_strip_h = min(top_ocr_h, top_tight_h) if top_ocr_h < top_tight_h else top_tight_h
+                            else:
+                                top_strip_h = max(int(round(vid_h * 0.055)), min(int(round(vid_h * 0.22)), top_ocr_h))
                             top_strip_y = max(0, top_target_cy - top_strip_h // 2)
-                            top_strip_w = min(top_ocr_w, top_tight_w)
-                            top_mid = top_tight_x + top_tight_w // 2 if top_text_xs else (top_ocr_x + top_ocr_w // 2)
-                            top_strip_x = max(0, min(vid_w - top_strip_w, top_mid - top_strip_w // 2))
+                            if has_real_top_x:
+                                top_strip_w = min(top_ocr_w, top_tight_w)
+                                top_mid = top_tight_x + top_tight_w // 2
+                                top_strip_x = max(0, min(vid_w - top_strip_w, top_mid - top_strip_w // 2))
+                            else:
+                                top_strip_w = top_ocr_w
+                                top_strip_x = max(0, min(vid_w - top_strip_w, top_ocr_x))
                         else:
                             avg_top_cy = (sum(top_cys) / len(top_cys)) if top_cys else (0.16 if vid_h > vid_w else 0.14)
                             top_strip_h = top_tight_h

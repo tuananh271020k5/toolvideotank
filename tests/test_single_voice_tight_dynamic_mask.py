@@ -152,3 +152,78 @@ def test_single_voice_tight_box_badge_sizing():
     # Chiều rộng box_w vừa khít câu chữ (không bị phình to chiếm hết màn hình)
     assert box_w < 1100
     assert box_w >= 500
+
+
+def test_dual_voice_master_without_bbox_respects_user_rect(tmp_path):
+    """Kiểm tra khi dùng chế độ 2 giọng (Master Data không có bbox), dải mờ phải tôn trọng đúng khung user_rect thay vì ép mỏng còn 3.8%."""
+    orig_vid = tmp_path / "dual_orig.mp4"
+    orig_vid.write_bytes(b"dummy")
+    final_aud = tmp_path / "dual_aud.wav"
+    final_aud.write_bytes(b"dummy")
+    out_vid = tmp_path / "dual_out.mp4"
+
+    # Segment từ Master Data 2 giọng không có bbox
+    segments = [
+        SubtitleSegment(
+            id=1,
+            start=1.0,
+            end=4.0,
+            text="不是你们见过有哪个摸鱼的",
+            translated_text="Không phải các người đã thấy ai lười biếng bao giờ chưa",
+            bbox=[],
+        ),
+    ]
+
+    # Người dùng vẽ khung OCR cao 9% (~97px) và rộng 80% (~1536px) trên 1920x1080
+    user_rect = (0.10, 0.78, 0.80, 0.09)
+
+    req = VideoExportRequest(
+        original_video_path=str(orig_vid),
+        final_audio_path=str(final_aud),
+        segments=segments,
+        output_video_path=str(out_vid),
+        enable_blur_mask=True,
+        mask_mode="blur",
+        blur_rect=user_rect,
+        dynamic_mask=True,
+    )
+
+    svc = VideoExportService(temp_dir=str(tmp_path / "temp"))
+    captured_filter_script = []
+
+    def mock_popen(cmd, **kwargs):
+        for flag in ("-filter_complex_script", "-/filter_complex"):
+            if flag in cmd:
+                idx = cmd.index(flag)
+                p = cmd[idx + 1]
+                if os.path.isfile(p):
+                    with open(p, "r", encoding="utf-8") as f:
+                        captured_filter_script.append(f.read())
+        out_vid.write_bytes(b"output")
+        m = MagicMock()
+        m.returncode = 0
+        m.stdout.readline.return_value = b""
+        m.stderr.readline.return_value = b""
+        m.poll.return_value = 0
+        m.wait.return_value = 0
+        return m
+
+    with (
+        patch("app.services.video_export_service.measure_media_duration", return_value=10.0),
+        patch("app.services.video_export_service.probe_video_dimensions", return_value=(1920, 1080)),
+        patch("subprocess.Popen", side_effect=mock_popen),
+    ):
+        res = svc.export_video(req)
+
+    assert res.status == "success"
+    import re
+    crop_match = re.search(r"crop=(\d+):(\d+):(\d+):(\d+)", captured_filter_script[0])
+    assert crop_match is not None
+    crop_w = int(crop_match.group(1))
+    crop_h = int(crop_match.group(2))
+
+    # Không được bị ép mỏng xuống 41px (3.8%), phải khớp chiều cao khung OCR người dùng vẽ (~97px)
+    assert crop_h >= 90
+    # Không được bị bóp ngắn xuống 55% (~1056px), phải khớp chiều rộng khung OCR người dùng vẽ (~1536px)
+    assert crop_w >= 1500
+

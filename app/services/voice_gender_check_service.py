@@ -484,6 +484,9 @@ class VoiceGenderCheckService:
                     "status": str(cue.get("status", "ok") or "ok"),
                     "merged_from": merged_from,
                     "skip_tts": bool(cue.get("skip_tts", False)),
+                    "bbox": list(cue.get("bbox", []) or []),
+                    "ocr_box_index": int(cue.get("ocr_box_index", 1) or 1),
+                    "position": str(cue.get("position", "bottom") or "bottom"),
                 })
 
             _notify(100.0, f"Hoàn tất phân vai AI thành công ({len(rows)} câu thoại)!")
